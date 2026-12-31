@@ -20,7 +20,7 @@ export interface NFZZone {
   geom: Geometry;
 }
 
-interface AeroAPITFR {
+export interface AeroAPITFR {
   tfr_id: string;
   name?: string;
   reason?: string;
@@ -42,16 +42,17 @@ function toFeet(value: number, units: string): number {
   return value;
 }
 
-function circleToPolygon(lat: number, lon: number, radiusNm: number): Geometry {
+export function circleToPolygon(lat: number, lon: number, radiusNm: number): Geometry {
   const radiusDeg = radiusNm / 60;
   const points = 64;
   const coords: [number, number][] = [];
-  for (let i = 0; i <= points; i++) {
+  for (let i = 0; i < points; i++) {
     const angle = (i / points) * 2 * Math.PI;
     const dLat = radiusDeg * Math.cos(angle);
     const dLon = (radiusDeg * Math.sin(angle)) / Math.cos((lat * Math.PI) / 180);
     coords.push([lon + dLon, lat + dLat]);
   }
+  coords.push(coords[0]);
   return { type: "Polygon", coordinates: [coords] };
 }
 
