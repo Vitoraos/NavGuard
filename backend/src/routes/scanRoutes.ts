@@ -1,23 +1,20 @@
 import express from "express";
 import { requireApiKey } from "../middleware/auth";
-import { scanHandler } from "../controllers/scanController";
-import { zonesHandler, zonesStreamHandler } from "../controllers/zonesController";
-import {
-  startFlight,
-  updatePosition,
-  updateContingency,   // BUILD-02
-  endFlight,
-} from "../controllers/flightController";
- 
+
 const router = express.Router();
- 
-router.get("/health",                        (_req, res) => res.json({ status: "ok" }));
-router.post("/scan",                         requireApiKey, scanHandler);
-router.post("/zones",                        requireApiKey, zonesHandler);
-router.get("/zones/stream/:sessionId",       requireApiKey, zonesStreamHandler);
-router.post("/flight/start",                 requireApiKey, startFlight);
-router.post("/flight/:id/position",          requireApiKey, updatePosition);
-router.post("/flight/:id/contingency",       requireApiKey, updateContingency);  // BUILD-02
-router.delete("/flight/:id",                 requireApiKey, endFlight);
- 
+
+// Route names and auth denial responses are retained, but the unverified
+// operational service must not execute. This is an explicit release boundary,
+// not a flag a caller can set or an alternate operational implementation.
+router.get("/health", (_req,res) => res.json({status:"ok",mode:"legacy-disabled"}));
+const blocked: express.RequestHandler = (_req,res) => {
+  res.status(503).json({error:"Legacy operational service unavailable",code:"LEGACY_UNVERIFIED"});
+};
+router.post("/scan",requireApiKey,blocked);
+router.post("/zones",requireApiKey,blocked);
+router.get("/zones/stream/:sessionId",requireApiKey,blocked);
+router.post("/flight/start",requireApiKey,blocked);
+router.post("/flight/:id/position",requireApiKey,blocked);
+router.post("/flight/:id/contingency",requireApiKey,blocked);
+router.delete("/flight/:id",requireApiKey,blocked);
 export default router;
