@@ -1,0 +1,17 @@
+{
+  "format": "geojson",
+  "source": "demo.local",
+  "data": {
+    "type": "FeatureCollection",
+    "features": [{
+      "type": "Feature",
+      "id": "1",
+      "properties": {
+        "name": "Synthetic test area",
+        "kind": "local-advisory",
+        "upper": {"value": 100, "unit": "m", "reference": "AGL"}
+      },
+      "geometry": {"type": "Polygon", "coordinates": [[[0,0],[1,0],[1,1],[0,0]]]}
+    }]
+  }
+}
