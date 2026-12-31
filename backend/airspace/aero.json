@@ -1,0 +1,11 @@
+{
+  "format": "aero",
+  "source": "demo.aero",
+  "data": {"tfrs": [{
+    "tfr_id": "1",
+    "name": "Synthetic circular area",
+    "center": {"latitude": 2, "longitude": 2},
+    "radius_nm": 1,
+    "altitude_upper": {"value": 85, "units": "FL"}
+  }]}
+}
