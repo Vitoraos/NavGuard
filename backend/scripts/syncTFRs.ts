@@ -3,9 +3,10 @@
 // Run every 10 minutes via GitHub Actions cron.
 // Never wipes existing data on failure — safe to run repeatedly.
 
+import { fetchTFRs } from "./aero";
 import { Pool } from "pg";
 import dotenv from "dotenv";
-import { normalizeAeroAPITFR, NFZZone } from "./normalizeToNFZZone";
+import { normalizeAeroAPITFR, NFZZone, AeroAPITFR } from "./normalizeToNFZZone";
 
 dotenv.config();
 
@@ -13,33 +14,6 @@ const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: { rejectUnauthorized: false },
 });
-
-const AEROAPI_BASE = "https://aeroapi.flightaware.com/aeroapi";
-const AEROAPI_KEY  = process.env.AEROAPI_KEY!;
-
-const DFW_BBOX = {
-  minLat: 31.5, maxLat: 34.0,
-  minLon: -98.5, maxLon: -95.5,
-};
-
-async function fetchTFRs(): Promise<any[]> {
-  const url =
-    `${AEROAPI_BASE}/tfrs?` +
-    `min_latitude=${DFW_BBOX.minLat}&max_latitude=${DFW_BBOX.maxLat}` +
-    `&min_longitude=${DFW_BBOX.minLon}&max_longitude=${DFW_BBOX.maxLon}`;
-
-  const res = await fetch(url, {
-    headers: { "x-apikey": AEROAPI_KEY, "Accept": "application/json; charset=UTF-8" },
-  });
-
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`AeroAPI error ${res.status}: ${text}`);
-  }
-
-  const data = await res.json();
-  return data.tfrs ?? [];
-}
 
 async function upsertZone(zone: NFZZone): Promise<void> {
   await pool.query(`
@@ -77,9 +51,9 @@ async function deleteExpired(): Promise<number> {
 async function main() {
   console.log(`[${new Date().toISOString()}] Starting TFR sync...`);
 
-  let rawTFRs: any[];
+  let rawTFRs: AeroAPITFR[];
   try {
-    rawTFRs = await fetchTFRs();
+    rawTFRs = await fetchTFRs(process.env.AEROAPI_KEY ?? "");
     console.log(`Fetched ${rawTFRs.length} TFRs from AeroAPI`);
   } catch (err) {
     console.error("Failed to fetch from AeroAPI:", err);
