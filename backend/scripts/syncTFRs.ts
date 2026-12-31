@@ -3,20 +3,15 @@
 // Run every 10 minutes via GitHub Actions cron.
 // Never wipes existing data on failure — safe to run repeatedly.
 
-import { fetchTFRs } from "./aero";
-import { Pool } from "pg";
+import { snapshot } from "./airspace";
+import { aero, fetchTFRs } from "./aero";
+import { Pool, PoolClient } from "pg";
 import dotenv from "dotenv";
 import { normalizeAeroAPITFR, NFZZone, AeroAPITFR } from "./normalizeToNFZZone";
 
-dotenv.config();
-
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  ssl: { rejectUnauthorized: false },
-});
-
-async function upsertZone(zone: NFZZone): Promise<void> {
-  await pool.query(`
+async function upsertZone(client: PoolClient, zone: NFZZone): Promise<void> {
+  const result = await client.query(
+    `
     INSERT INTO public.nfz_zones
       (external_id, name, reason, source, type,
        altitude_floor, altitude_ceiling, start_time, end_time, last_synced, geom)
@@ -31,51 +26,77 @@ async function upsertZone(zone: NFZZone): Promise<void> {
       end_time         = EXCLUDED.end_time,
       last_synced      = NOW(),
       geom             = EXCLUDED.geom
-  `, [
-    zone.external_id, zone.name, zone.reason, zone.source, zone.type,
-    zone.altitude_floor, zone.altitude_ceiling,
-    zone.start_time?.toISOString() ?? null,
-    zone.end_time?.toISOString()   ?? null,
-    JSON.stringify(zone.geom),
-  ]);
+    WHERE nfz_zones.source = EXCLUDED.source
+  `,
+    [
+      zone.external_id,
+      zone.name,
+      zone.reason,
+      zone.source,
+      zone.type,
+      zone.altitude_floor,
+      zone.altitude_ceiling,
+      zone.start_time?.toISOString() ?? null,
+      zone.end_time?.toISOString() ?? null,
+      JSON.stringify(zone.geom),
+    ],
+  );
+  if (result.rowCount !== 1) throw new Error("Source collision for " + zone.external_id);
 }
 
-async function deleteExpired(): Promise<number> {
-  const result = await pool.query(`
-    DELETE FROM public.nfz_zones
-    WHERE end_time IS NOT NULL AND end_time < NOW() AND type = 'TFR'
-  `);
-  return result.rowCount ?? 0;
+// Validate the complete batch before obtaining a connection. The legacy schema
+// has only Polygon and integer feet, so fail on unsupported geometry.
+export async function applyBatch(pool: Pool, rows: AeroAPITFR[]) {
+  if (!rows.length) throw new Error("Refusing empty legacy sync");
+  await snapshot(aero(() => rows));
+  const zones = rows.map((row) => {
+    const zone = normalizeAeroAPITFR(row);
+    if (!zone || zone.geom.type !== "Polygon") throw new Error("Unsupported legacy zone geometry");
+    if (
+      !Number.isSafeInteger(zone.altitude_floor) ||
+      !Number.isSafeInteger(zone.altitude_ceiling)
+    ) {
+      throw new Error("Legacy schema requires integer feet");
+    }
+    return zone;
+  });
+  const client = await pool.connect();
+  let discard = false;
+  try {
+    await client.query("BEGIN");
+    for (const zone of zones) await upsertZone(client, zone);
+    const result = await client.query(`
+      DELETE FROM public.nfz_zones
+      WHERE source = 'AeroAPI' AND end_time IS NOT NULL AND end_time < NOW() AND type = 'TFR'
+    `);
+    await client.query("COMMIT");
+    return { written: zones.length, deleted: result.rowCount };
+  } catch (error) {
+    try {
+      await client.query("ROLLBACK");
+    } catch (rollback) {
+      discard = true;
+      throw new AggregateError([error, rollback], "Sync and rollback failed");
+    }
+    throw error;
+  } finally {
+    client.release(discard);
+  }
 }
 
 async function main() {
-  console.log(`[${new Date().toISOString()}] Starting TFR sync...`);
-
-  let rawTFRs: AeroAPITFR[];
+  dotenv.config();
+  const rows = await fetchTFRs(process.env.AEROAPI_KEY ?? "");
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: true });
   try {
-    rawTFRs = await fetchTFRs(process.env.AEROAPI_KEY ?? "");
-    console.log(`Fetched ${rawTFRs.length} TFRs from AeroAPI`);
-  } catch (err) {
-    console.error("Failed to fetch from AeroAPI:", err);
-    process.exit(1);
+    console.log("Sync committed", await applyBatch(pool, rows));
+  } finally {
+    await pool.end();
   }
-
-  let inserted = 0, skipped = 0;
-  for (const raw of rawTFRs) {
-    const zone = normalizeAeroAPITFR(raw);
-    if (!zone) { skipped++; continue; }
-    try {
-      await upsertZone(zone);
-      inserted++;
-    } catch (err) {
-      console.error(`Failed to upsert zone ${raw.tfr_id}:`, err);
-      skipped++;
-    }
-  }
-
-  const deleted = await deleteExpired();
-  console.log(`Sync complete — inserted/updated: ${inserted}, skipped: ${skipped}, deleted expired: ${deleted}`);
-  await pool.end();
 }
 
-main().catch((err) => { console.error("Sync crashed:", err); process.exit(1); });
+if (require.main === module)
+  main().catch((error) => {
+    console.error("Sync failed", error);
+    process.exitCode = 1;
+  });

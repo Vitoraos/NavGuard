@@ -52,7 +52,7 @@ for (const [name,mutate] of Object.entries({
 test("fetcher uses caller bounds and rejects missing arrays",async t=>{
   t.mock.method(global,"fetch",async url=>{
     assert.equal(new URL(url).searchParams.get("min_latitude"),"5");
-    return {ok:true,json:async()=>({})};
+    return {ok:true,text:async()=>"{}"};
   });
   await assert.rejects(fetchTFRs("synthetic",{minLat:5,maxLat:7,minLon:1,maxLon:3}),/array/);
 });
