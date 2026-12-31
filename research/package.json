@@ -1,0 +1,31 @@
+{
+  "name": "navguard-research-contract",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Non-operational research dataset metadata and archival byte identity",
+  "type": "commonjs",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "require": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./schema/dataset-record.v1.schema.json": "./schema/dataset-record.v1.schema.json",
+    "./schema/dataset-record.v2.schema.json": "./schema/dataset-record.v2.schema.json",
+    "./schema/provider.v1.schema.json": "./schema/provider.v1.schema.json"
+  },
+  "files": [
+    "dist",
+    "schema",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "../backend/node_modules/.bin/tsc -p tsconfig.json",
+    "test": "npm run build && node --test test/*.test.cjs"
+  }
+}

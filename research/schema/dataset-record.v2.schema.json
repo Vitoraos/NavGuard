@@ -1,0 +1,344 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:navguard:research:dataset:v2",
+  "title": "NavGuard non-operational research dataset metadata v2",
+  "description": "Structural schema only. Canonical wire encoding, calendar validity, chronological consistency, byte limits and artifact matching additionally require runtime validation. Declarations are source claims, not verified facts.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "sourceId",
+    "sourceVersion",
+    "externalId",
+    "mode",
+    "observedAt",
+    "ingestedAt",
+    "effectivePeriod",
+    "quality",
+    "provenance",
+    "declarations",
+    "metadata",
+    "timestampOrigin"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "navguard.research.dataset.v2"
+    },
+    "sourceId": {
+      "$ref": "#/$defs/id"
+    },
+    "sourceVersion": {
+      "$ref": "#/$defs/id"
+    },
+    "externalId": {
+      "$ref": "#/$defs/id"
+    },
+    "mode": {
+      "enum": [
+        "synthetic",
+        "historical"
+      ]
+    },
+    "observedAt": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/timestamp"
+        }
+      ]
+    },
+    "ingestedAt": {
+      "$ref": "#/$defs/timestamp"
+    },
+    "effectivePeriod": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "from",
+            "to"
+          ],
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/timestamp"
+            },
+            "to": {
+              "$ref": "#/$defs/timestamp"
+            }
+          }
+        }
+      ]
+    },
+    "quality": {
+      "enum": [
+        "unassessed",
+        "incomplete",
+        "conflicting",
+        "unavailable"
+      ]
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "acquisition",
+        "rights",
+        "artifact"
+      ],
+      "properties": {
+        "acquisition": {
+          "$ref": "#/$defs/text"
+        },
+        "rights": {
+          "$ref": "#/$defs/nullableText"
+        },
+        "artifact": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "sha256",
+                "bytes"
+              ],
+              "properties": {
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$",
+                  "minLength": 64,
+                  "maxLength": 64
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4194304
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "declarations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "coverage",
+        "referenceSystem",
+        "units",
+        "verticalReference",
+        "uncertainty"
+      ],
+      "properties": {
+        "coverage": {
+          "$ref": "#/$defs/nullableText"
+        },
+        "referenceSystem": {
+          "$ref": "#/$defs/nullableText"
+        },
+        "units": {
+          "$ref": "#/$defs/nullableText"
+        },
+        "verticalReference": {
+          "$ref": "#/$defs/nullableText"
+        },
+        "uncertainty": {
+          "$ref": "#/$defs/nullableText"
+        }
+      }
+    },
+    "metadata": {
+      "type": "object",
+      "maxProperties": 32,
+      "propertyNames": {
+        "allOf": [
+          {
+            "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$"
+          },
+          {
+            "not": {
+              "enum": [
+                "__proto__",
+                "constructor",
+                "prototype"
+              ]
+            }
+          }
+        ]
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/text"
+      }
+    },
+    "timestampOrigin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "reportedAt"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "source-observed",
+            "provider-assigned",
+            "unknown"
+          ]
+        },
+        "reportedAt": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/timestamp"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "quality": {
+            "const": "unavailable"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "provenance": {
+            "properties": {
+              "artifact": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "timestampOrigin": {
+            "properties": {
+              "kind": {
+                "const": "source-observed"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "observedAt": {
+            "$ref": "#/$defs/timestamp"
+          },
+          "timestampOrigin": {
+            "properties": {
+              "reportedAt": {
+                "$ref": "#/$defs/timestamp"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "timestampOrigin": {
+            "properties": {
+              "kind": {
+                "const": "provider-assigned"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "observedAt": {
+            "type": "null"
+          },
+          "timestampOrigin": {
+            "properties": {
+              "reportedAt": {
+                "$ref": "#/$defs/timestamp"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "timestampOrigin": {
+            "properties": {
+              "kind": {
+                "const": "unknown"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "observedAt": {
+            "type": "null"
+          },
+          "timestampOrigin": {
+            "properties": {
+              "reportedAt": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+      "minLength": 24,
+      "maxLength": 24
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "^[^\\s\\u0000-\\u001f\\u007f-\\u009f](?:[^\\u0000-\\u001f\\u007f-\\u009f]*[^\\s\\u0000-\\u001f\\u007f-\\u009f])?$"
+    },
+    "nullableText": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/text"
+        }
+      ]
+    }
+  }
+}
