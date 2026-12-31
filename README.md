@@ -1,5 +1,8 @@
 # NavGuard — Drone Compliance Core
 
+**Integrating a flight planner?** [Try the portable airspace importer](backend/airspace/README.md) with two offline feeds and a GeoJSON export. The overlay is for visualization and research. It cannot determine flight clearance.
+
+
 > **Autonomous airspace intelligence for commercial drone operations.**  
 > Real-time TFR monitoring, 3D weather-aware routing, and in-flight divergence tracking — all georeferenced through PostGIS and streamed over SSE.
 
@@ -544,3 +547,4 @@ MIT © EO7
 ---
 
 > *Built for operators who can't afford to guess whether the sky is open.*
+
