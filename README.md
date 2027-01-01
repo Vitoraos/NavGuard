@@ -1,10 +1,21 @@
-# NavGuard — Drone Compliance Core
+# NavGuard
 
-**Integrating a flight planner?** [Try the portable airspace importer](backend/airspace/README.md) with two offline feeds and a GeoJSON export. The overlay is for visualization and research. It cannot determine flight clearance.
+Bring your own airspace and weather data. NavGuard validates one versioned input format and returns GeoJSON for applications and research tools.
 
+[Integration guide](backend/contracts/README.md) · [Airspace input](backend/examples/airspace.json) · [Weather input](backend/examples/weather.json) · [Optional adapters](backend/examples/adapters/)
 
-> **Autonomous airspace intelligence for commercial drone operations.**  
-> Real-time TFR monitoring, 3D weather-aware routing, and in-flight divergence tracking — all georeferenced through PostGIS and streamed over SSE.
+```sh
+cd backend
+npm ci --ignore-scripts
+npm run build:sdk
+node dist/portable/sdk/cli.js examples/airspace.json
+```
+
+The standalone SDK runs offline. The output describes the data supplied by the caller and cannot establish flight clearance.
+
+## Legacy HTTP service
+
+The remaining sections describe the separate PostgreSQL and Redis application. Its database projections, endpoints and scheduled example jobs are independent of the portable SDK.
 
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.3-blue?logo=typescript)](https://www.typescriptlang.org/)
 [![Node](https://img.shields.io/badge/Node-18%2B-green?logo=node.js)](https://nodejs.org/)

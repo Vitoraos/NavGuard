@@ -1,0 +1,22 @@
+{
+  "navguard": "navguard/input-v1",
+  "layer": "weather",
+  "datasets": [{
+    "source": "demo.weather",
+    "count": 1,
+    "observedAt": "2026-12-31T10:00:00Z",
+    "validUntil": "2026-12-31T12:00:00Z",
+    "coverage": null,
+    "records": [{
+      "id": "cell-1-11",
+      "forecastAt": "2026-12-31T11:00:00Z",
+      "level": "surface",
+      "elevationM": 30,
+      "windMph": 8,
+      "gustMph": null,
+      "precipitationMm": 0,
+      "visibilityM": 8000,
+      "geometry": {"type":"Point","coordinates":[0.1,0.2]}
+    }]
+  }]
+}

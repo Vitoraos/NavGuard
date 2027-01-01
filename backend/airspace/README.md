@@ -1,4 +1,6 @@
-# Airspace overlays for planners and research
+# Optional airspace adapters
+
+For new integrations use the [standard input and output contracts](../contracts/README.md). This guide covers the compatibility CLI and example provider formats.
 
 Import multiple area feeds and export one GeoJSON FeatureCollection. A planner can read the file directly or a server can deliver the same JSON over HTTP. There is no database, account or network requirement at runtime.
 
@@ -23,7 +25,7 @@ Copy [sample.json](sample.json) for a GeoJSON export. Set source to a stable dat
 For a custom API, database or regional export, write a reader and a mapper. This example uses synthetic fields. It assumes your reader has already decoded the source coordinates and resolved the meaning of its limits.
 
 ```ts
-import { provider, snapshot } from "./scripts/airspace";
+import { provider, snapshot } from "./examples/adapters/airspace";
 
 type Row = { code: string; title: string; category: string; area: unknown };
 export function importAreas(rows: AsyncIterable<Row>) {

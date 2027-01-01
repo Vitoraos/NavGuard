@@ -11,6 +11,17 @@
     "skipLibCheck": true,
     "resolveJsonModule": true
   },
-  "include": ["src/**/*", "scripts/**/*"],
-  "exclude": ["node_modules", "dist"]
+  "include": [
+    "src/**/*",
+    "scripts/**/*",
+    "sdk/**/*",
+    "contracts/**/*",
+    "validation/**/*",
+    "core/**/*",
+    "examples/adapters/**/*"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist"
+  ]
 }
