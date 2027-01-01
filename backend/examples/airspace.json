@@ -1,0 +1,22 @@
+{
+  "navguard": "navguard/input-v1",
+  "layer": "airspace",
+  "datasets": [{
+    "source": "demo.areas",
+    "count": 1,
+    "coverage": "Synthetic test area",
+    "observedAt": "2026-12-31T10:00:00Z",
+    "validUntil": null,
+    "records": [{
+      "id": "1",
+      "name": "Example area",
+      "kind": "advisory",
+      "reason": null,
+      "lower": null,
+      "upper": {"value": 100, "unit": "m", "reference": "AGL"},
+      "start": null,
+      "end": null,
+      "geometry": {"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,0]]]}
+    }]
+  }]
+}

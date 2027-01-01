@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "dist/portable",
+    "declaration": true,
+    "noEmitOnError": true
+  },
+  "include": ["sdk/**/*.ts","core/**/*.ts","contracts/**/*.ts","validation/**/*.ts"]
+}
