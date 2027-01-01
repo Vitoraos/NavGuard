@@ -1,3 +1,4 @@
+import {selectBand,legacyWeather} from "./legacyAnalysis";
 // src/services/zoneEngine.ts
 // Computes safe airspace and no-fly zones for a given bbox + drone thresholds.
 import { pool } from "../config/db";
@@ -9,11 +10,7 @@ import { pool } from "../config/db";
 // cared about. Now takes altitudeFloor/altitudeCeiling and selects the band
 // the same way ruleService.ts/flightService.ts already do for the
 // flight-planning and in-flight-check paths, so all three are consistent.
-function selectBand(altitudeCeilingFt: number): string {
-  if (altitudeCeilingFt < 2500) return "surface";
-  if (altitudeCeilingFt < 5000) return "925hPa";
-  return "850hPa";
-}
+
 
 // FIX-NFZ-STALE: mirrors the 15-minute threshold /scan already enforces via
 // its own tfrStale check (scanController.ts). computeZones runs both on
@@ -48,6 +45,7 @@ export interface ViolatedPoint {
 }
 
 export interface ZoneComputeResult {
+  weather_gap: boolean;
   safe_airspace:   object | null;
   no_fly_zones:    object[];
   violated_points: ViolatedPoint[];
@@ -72,11 +70,11 @@ export async function computeZones(
       id: number; lat: string; lon: string;
       wind_mph: string; gust_mph: string | null; precip: string; visibility: string;
     }>(`
-      SELECT id, ST_Y(geom) AS lat, ST_X(geom) AS lon, wind_mph, gust_mph, precip, visibility
+      SELECT cell_id AS id, ST_Y(geom) AS lat, ST_X(geom) AS lon, wind_mph, gust_mph, precip, visibility
       FROM weather_grid
       WHERE ST_Within(geom, ST_MakeEnvelope($1, $2, $3, $4, 4326))
         AND fetched_at > NOW() - INTERVAL '40 minutes'
-        AND altitude_band = $5
+        AND altitude_band = $5 AND forecast_time = date_trunc('hour', NOW())
     `, [bbox.minLon, bbox.minLat, bbox.maxLon, bbox.maxLat, band]),
     pool.query<{ synced: string | null }>(`SELECT MAX(last_synced) AS synced FROM nfz_zones`),
   ]);
@@ -87,12 +85,14 @@ export async function computeZones(
 
   const violated: ViolatedPoint[] = [];
   const violatedIds: number[] = [];
+  let gap = rows.length===0;
 
   for (const r of rows) {
     const wind = parseFloat(r.wind_mph);
     const gust = r.gust_mph !== null && r.gust_mph !== undefined ? parseFloat(r.gust_mph) : null;
     const prec = parseFloat(r.precip);
     const vis  = parseFloat(r.visibility);
+    if(legacyWeather({wind_mph:wind,gust_mph:gust,precip:prec,visibility:vis},t,band).gap){gap=true;continue;}
     const reasons: string[] = [];
     if (wind > t.max_wind_mph)   reasons.push(`Wind ${wind.toFixed(1)} mph > ${t.max_wind_mph} mph limit`);
     // FIX-GUST: gust NULL (not modeled at this band) is never treated as a
@@ -101,27 +101,28 @@ export async function computeZones(
     if (prec > t.max_precip)     reasons.push(`Precip ${prec.toFixed(2)} mm/hr > ${t.max_precip} mm/hr limit`);
     if (vis  < t.min_visibility) reasons.push(`Visibility ${vis}m < ${t.min_visibility}m minimum`);
     if (reasons.length) {
-      violated.push({ id: r.id, lat: parseFloat(r.lat), lon: parseFloat(r.lon), wind_mph: wind, gust_mph: gust, precip: prec, visibility: vis, reasons });
-      violatedIds.push(r.id);
+      if (!Number.isSafeInteger(Number(r.id))) throw new Error("Unsupported weather cell id");
+      violated.push({ id: Number(r.id), lat: parseFloat(r.lat), lon: parseFloat(r.lon), wind_mph: wind, gust_mph: gust, precip: prec, visibility: vis, reasons });
+      violatedIds.push(Number(r.id));
     }
   }
 
   const { rows: geoRows } = await pool.query<{ safe_airspace: string | null; no_fly_union: string | null }>(`
     WITH bbox_geom AS (SELECT ST_MakeEnvelope($1, $2, $3, $4, 4326) AS geom),
     weather_bad AS (
-      SELECT CASE WHEN cardinality($5::int[]) = 0 THEN NULL
+      SELECT CASE WHEN cardinality($5::bigint[]) = 0 THEN NULL
         ELSE ST_Buffer(ST_Collect(geom)::geography, 5000)::geometry
       END AS geom
       FROM weather_grid
-      WHERE id = ANY($5::int[])
-        AND altitude_band = $6
+      WHERE cell_id = ANY($5::bigint[])
+        AND altitude_band = $6 AND forecast_time = date_trunc('hour',NOW())
     ),
     nfz AS (
       SELECT ST_Union(geom) AS geom FROM nfz_zones
       WHERE ST_Intersects(geom, (SELECT geom FROM bbox_geom))
         AND altitude_ceiling >= $7
         AND altitude_floor <= $8
-        AND (end_time IS NULL OR end_time > NOW())
+        AND (start_time IS NULL OR start_time <= NOW()) AND (end_time IS NULL OR end_time > NOW())
     ),
     combined_nofly AS (
       SELECT ST_Union(ARRAY_REMOVE(ARRAY[
@@ -143,7 +144,8 @@ export async function computeZones(
 
   const geo = geoRows[0];
   return {
-    safe_airspace:   geo?.safe_airspace  ? JSON.parse(geo.safe_airspace)  : null,
+    weather_gap: gap,
+    safe_airspace:   !gap && !nfzStale && geo?.safe_airspace  ? JSON.parse(geo.safe_airspace)  : null,
     no_fly_zones:    geo?.no_fly_union   ? [{ type: "Feature", geometry: JSON.parse(geo.no_fly_union), properties: { source: "combined", reason: "Weather violations + active NFZ zones" } }] : [],
     violated_points: violated,
     altitude_band:   band,

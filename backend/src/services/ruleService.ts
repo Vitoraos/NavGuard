@@ -1,10 +1,7 @@
+import {selectBand,legacyWeather} from "./legacyAnalysis";
 import { pool } from "../config/db";
 
-function selectBand(altitudeFt: number): string {
-  if (altitudeFt < 2500) return "surface";
-  if (altitudeFt < 5000) return "925hPa";
-  return "850hPa";
-}
+
 
 const WEATHER_CELL_RADIUS_M = 5000;
 
@@ -44,18 +41,18 @@ export async function queryAirspace(
 
   const sql = `
     WITH buf AS (
-      SELECT ST_Buffer(ST_SetSRID(ST_GeomFromGeoJSON($1), 4326)::geography, $2)::geometry AS geom
+      SELECT ST_Buffer(ST_SetSRID(ST_GeomFromGeoJSON($1), 4326)::geography, $2::double precision)::geometry AS geom
     ),
     tfr_zones AS (
       SELECT ST_Union(geom) AS geom
       FROM nfz_zones
       WHERE altitude_ceiling >= $3
         AND altitude_floor <= $4
-        AND (start_time IS NULL OR (start_time <= $6 AND (end_time IS NULL OR end_time >= $5)))
+        AND (start_time IS NULL OR start_time <= $6) AND (end_time IS NULL OR end_time > $5)
         AND ST_Intersects(geom, (SELECT geom FROM buf))
     ),
     weather_zones AS (
-      SELECT ST_Buffer(ST_Collect(geom)::geography, $7)::geometry AS geom
+      SELECT ST_Buffer(ST_Collect(geom)::geography, $7::double precision)::geometry AS geom
       FROM weather_grid
       WHERE (
           wind_mph > $8
@@ -98,13 +95,13 @@ export async function queryAirspace(
 
   const restrictionsSQL = `
     WITH buf AS (
-      SELECT ST_Buffer(ST_SetSRID(ST_GeomFromGeoJSON($1), 4326)::geography, $2)::geometry AS geom
+      SELECT ST_Buffer(ST_SetSRID(ST_GeomFromGeoJSON($1), 4326)::geography, $2::double precision)::geometry AS geom
     )
     SELECT id, name, reason, type, altitude_floor, altitude_ceiling, source, start_time, end_time, ST_AsGeoJSON(geom) AS geom_geojson
     FROM nfz_zones
     WHERE altitude_ceiling >= $3
       AND altitude_floor <= $4
-      AND (start_time IS NULL OR (start_time <= $6 AND (end_time IS NULL OR end_time >= $5)))
+      AND (start_time IS NULL OR start_time <= $6) AND (end_time IS NULL OR end_time > $5)
       AND geom && (SELECT geom FROM buf)
       AND ST_Intersects(geom, (SELECT geom FROM buf))
   `;
@@ -195,9 +192,9 @@ export interface MinuteWeather {
   eta: string;
   restricted: WeatherRestricted;
   data_unavailable: boolean;
-  wind_mph: number;
-  precip: number;
-  visibility: number;
+  wind_mph: number | null;
+  precip: number | null;
+  visibility: number | null;
   cell_id: number | null;
 }
 
@@ -206,9 +203,9 @@ export interface RestrictedWindow {
   to_minute: number;
   eta_start: string;
   eta_end: string;
-  peak_wind: number;
-  peak_precip: number;
-  min_visibility: number;
+  peak_wind: number | null;
+  peak_precip: number | null;
+  min_visibility: number | null;
 }
 
 export interface WeatherTimeline {
@@ -223,7 +220,8 @@ export async function queryWeatherTimeline(
   destination: { lat: number; lon: number },
   flightStart: Date,
   durationSeconds: number,
-  altitudeCeiling: number = 400
+  altitudeCeiling: number = 400,
+  policy?: AirspaceThresholds
 ): Promise<WeatherTimeline> {
   // OPTIMIZED: Uses date_trunc to snap ETA to the exact forecast hour bucket.
   // Eliminates the expensive correlated subquery and allows direct B-tree index hits.
@@ -232,7 +230,7 @@ export async function queryWeatherTimeline(
       SELECT ST_SetSRID(ST_MakeLine(ST_MakePoint($1, $2), ST_MakePoint($3, $4)), 4326) AS geom
     ),
     time_steps AS (
-      SELECT s AS t_offset_s FROM generate_series(0, $5::int, 60) AS s
+      SELECT s AS t_offset_s FROM generate_series(0, $5::int, 60) AS s UNION SELECT $5::int
     ),
     drone_positions AS (
       SELECT
@@ -242,10 +240,10 @@ export async function queryWeatherTimeline(
       FROM time_steps ts, flight_line fl
     ),
     minute_weather AS (
-      SELECT dp.t_offset_s, dp.eta, wg.cell_id, wg.restricted, wg.wind_mph, wg.precip, wg.visibility
+      SELECT dp.t_offset_s, dp.eta, wg.cell_id, wg.gust_mph, wg.wind_mph, wg.precip, wg.visibility
       FROM drone_positions dp
-      CROSS JOIN LATERAL (
-        SELECT cell_id, restricted, wind_mph, precip, visibility
+      LEFT JOIN LATERAL (
+        SELECT cell_id, gust_mph, wind_mph, precip, visibility
         FROM weather_grid wg
         WHERE ST_DWithin(wg.geom::geography, dp.position::geography, 15000)
           AND wg.altitude_band = $7
@@ -253,16 +251,13 @@ export async function queryWeatherTimeline(
           AND wg.forecast_time = date_trunc('hour', dp.eta)
         ORDER BY ST_Distance(wg.geom::geography, dp.position::geography)
         LIMIT 1
-      ) wg
+      ) wg ON true
     )
     SELECT
       (t_offset_s / 60)::int AS minute,
       eta,
       cell_id,
-      COALESCE(restricted, NULL) AS restricted,
-      COALESCE(wind_mph, 0) AS wind_mph,
-      COALESCE(precip, 0) AS precip,
-      COALESCE(visibility, 9999) AS visibility
+      gust_mph, wind_mph, precip, visibility
     FROM minute_weather
     ORDER BY t_offset_s
   `;
@@ -277,18 +272,18 @@ export async function queryWeatherTimeline(
     selectBand(altitudeCeiling),
   ]);
 
-  let dataGaps = false;
+  let dataGaps = rows.length===0;
   const timeline: MinuteWeather[] = rows.map((r: any) => {
-    const unavailable = r.restricted === null;
+    const {restricted,gap:unavailable}=policy?legacyWeather(r,policy,selectBand(altitudeCeiling)):{restricted:null,gap:true};
     if (unavailable) dataGaps = true;
     return {
       minute: r.minute,
       eta: r.eta,
-      restricted: unavailable ? null : r.restricted,
+      restricted,
       data_unavailable: unavailable,
-      wind_mph: parseFloat(r.wind_mph),
-      precip: parseFloat(r.precip),
-      visibility: parseFloat(r.visibility),
+      wind_mph: r.wind_mph ?? null,
+      precip: r.precip ?? null,
+      visibility: r.visibility ?? null,
       cell_id: r.cell_id ?? null,
     };
   });
@@ -312,9 +307,9 @@ export async function queryWeatherTimeline(
         to_minute: last.minute,
         eta_start: windowStart.eta,
         eta_end: last.eta,
-        peak_wind: Math.max(...windowRows.map((r) => r.wind_mph)),
-        peak_precip: Math.max(...windowRows.map((r) => r.precip)),
-        min_visibility: Math.min(...windowRows.map((r) => r.visibility)),
+        peak_wind: windowRows.some(r=>r.wind_mph===null)?null:Math.max(...windowRows.map(r=>r.wind_mph!)),
+        peak_precip: windowRows.some(r=>r.precip===null)?null:Math.max(...windowRows.map(r=>r.precip!)),
+        min_visibility: windowRows.some(r=>r.visibility===null)?null:Math.min(...windowRows.map(r=>r.visibility!)),
       });
       windowStart = null;
       windowRows = [];
@@ -328,14 +323,14 @@ export async function queryWeatherTimeline(
       to_minute: last.minute,
       eta_start: windowStart.eta,
       eta_end: last.eta,
-      peak_wind: Math.max(...windowRows.map((r) => r.wind_mph)),
-      peak_precip: Math.max(...windowRows.map((r) => r.precip)),
-      min_visibility: Math.min(...windowRows.map((r) => r.visibility)),
+      peak_wind: windowRows.some(r=>r.wind_mph===null)?null:Math.max(...windowRows.map(r=>r.wind_mph!)),
+      peak_precip: windowRows.some(r=>r.precip===null)?null:Math.max(...windowRows.map(r=>r.precip!)),
+      min_visibility: windowRows.some(r=>r.visibility===null)?null:Math.min(...windowRows.map(r=>r.visibility!)),
     });
   }
 
   return {
-    path_weather_safe: restricted_windows.length === 0,
+    path_weather_safe: !dataGaps && restricted_windows.length === 0,
     data_gaps: dataGaps,
     timeline,
     restricted_windows,

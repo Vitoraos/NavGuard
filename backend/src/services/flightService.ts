@@ -1,3 +1,4 @@
+import {selectBand,legacyWeather} from "./legacyAnalysis";
 import { pool } from "../config/db";
 import { redis } from "../config/redis";
 import { queryWeatherTimeline, RestrictedWindow } from "./ruleService";
@@ -43,11 +44,7 @@ export const FLIGHT_CONFIG = {
   IDW_NEAREST_N:                Number(process.env.IDW_NEAREST_N ?? 4),
 };
 
-function selectBand(altitudeMSL_ft: number): string {
-  if (altitudeMSL_ft < 2500) return "surface";
-  if (altitudeMSL_ft < 5000) return "925hPa";
-  return "850hPa";
-}
+
 
 // FIX-KNN: uses the `<->` KNN operator (index-assisted) instead of
 // `ORDER BY ST_Distance(...) LIMIT 1`, which forces a full scan-and-sort.
@@ -56,10 +53,12 @@ export async function getElevationAtPoint(lon: number, lat: number): Promise<num
   const { rows } = await pool.query(`
     SELECT elevation_m FROM weather_grid
     WHERE fetched_at > NOW() - INTERVAL '${FLIGHT_CONFIG.WEATHER_DATA_STALE_MIN} minutes'
-    ORDER BY geom <-> ST_SetSRID(ST_MakePoint($1, $2), 4326)
+    AND ST_DWithin(geom::geography, ST_SetSRID(ST_MakePoint($1,$2),4326)::geography,15000)
+    ORDER BY geom <-> ST_SetSRID(ST_MakePoint($1, $2), 4326),cell_id
     LIMIT 1
   `, [lon, lat]);
-  return rows[0]?.elevation_m ?? 0;
+  if (!Number.isFinite(rows[0]?.elevation_m)) throw new Error("Missing elevation");
+  return rows[0].elevation_m;
 }
 
 function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -133,11 +132,11 @@ async function checkInsideSafeAirspace(
     `SELECT ST_Within(ST_SetSRID(ST_MakePoint($1, $2), 4326), safe_airspace) AS inside FROM flight_sessions WHERE id = $3 AND safe_airspace IS NOT NULL`,
     [current.lon, current.lat, flightSessionId]
   );
-  const insideStored = safeRows[0]?.inside ?? true;
+  const insideStored = safeRows[0]?.inside ?? false;
 
   const { rows: tfrRows } = await pool.query(
-    `SELECT id, name FROM nfz_zones WHERE ST_Within(ST_SetSRID(ST_MakePoint($1, $2), 4326), geom) AND altitude_floor <= $4 AND altitude_ceiling >= $4 AND (start_time IS NULL OR start_time >= (SELECT created_at FROM flight_sessions WHERE id = $3)) AND (end_time IS NULL OR end_time > NOW()) LIMIT 1`,
-    [current.lon, current.lat, flightSessionId, altitudeMSL_ft]
+    `SELECT id, name FROM nfz_zones WHERE ST_Intersects(ST_SetSRID(ST_MakePoint($1, $2), 4326), geom) AND altitude_floor <= $3 AND altitude_ceiling >= $3 AND (start_time IS NULL OR start_time <= NOW()) AND (end_time IS NULL OR end_time > NOW()) LIMIT 1`,
+    [current.lon, current.lat, altitudeMSL_ft]
   );
 
   const newTfrHit = tfrRows.length > 0;
@@ -147,11 +146,11 @@ async function checkInsideSafeAirspace(
 }
 
 interface PositionWeather {
-  restricted: boolean;
-  wind_mph: number;
+  restricted: boolean | null;
+  wind_mph: number | null;
   gust_mph: number | null; // null = gust not modeled at this altitude_band (e.g. 925hPa/850hPa)
-  precip: number;
-  visibility: number;
+  precip: number | null;
+  visibility: number | null;
   reasons: string[];
   cells_used: number; // FIX-IDW diagnostic: how many grid cells contributed to this reading
 }
@@ -188,9 +187,10 @@ async function getWeatherAtPosition(
                ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography
              ) AS d
       FROM weather_grid
-      WHERE altitude_band = $3
+      WHERE altitude_band = $3 AND forecast_time = date_trunc('hour', NOW())
         AND fetched_at > NOW() - INTERVAL '${FLIGHT_CONFIG.WEATHER_DATA_STALE_MIN} minutes'
-      ORDER BY geom <-> ST_SetSRID(ST_MakePoint($1, $2), 4326)
+      AND ST_DWithin(geom::geography,ST_SetSRID(ST_MakePoint($1,$2),4326)::geography,15000)
+      ORDER BY geom <-> ST_SetSRID(ST_MakePoint($1, $2), 4326),cell_id
       LIMIT $4
     )
     SELECT
@@ -203,6 +203,7 @@ async function getWeatherAtPosition(
         / NULLIF(SUM(1 / GREATEST(d, 1)) FILTER (WHERE gust_mph IS NOT NULL), 0) AS gust_mph,
       SUM(precip     / GREATEST(d, 1)) / NULLIF(SUM(1 / GREATEST(d, 1)), 0) AS precip,
       SUM(visibility / GREATEST(d, 1)) / NULLIF(SUM(1 / GREATEST(d, 1)), 0) AS visibility,
+      BOOL_OR(wind_mph IS NULL OR precip IS NULL OR visibility IS NULL OR ($3='surface' AND gust_mph IS NULL)) AS incomplete,
       COUNT(*)::int AS cells_used
     FROM nearest;
     `,
@@ -210,8 +211,8 @@ async function getWeatherAtPosition(
   );
 
   const r = rows[0];
-  if (!r || !r.cells_used) {
-    return { restricted: false, wind_mph: 0, gust_mph: null, precip: 0, visibility: 9999, reasons: ["No weather data available"], cells_used: 0 };
+  if (!r || !r.cells_used || r.incomplete || legacyWeather(r,thresholds,selectBand(altitudeMSL_ft)).gap) {
+    return { restricted: null, wind_mph: null, gust_mph: null, precip: null, visibility: null, reasons: ["No weather data available"], cells_used: 0 };
   }
 
   const gustMph: number | null = r.gust_mph !== null && r.gust_mph !== undefined ? Number(r.gust_mph) : null;
@@ -273,25 +274,18 @@ async function checkImmediateHorizon(
 
   const sql = `
     WITH future_pos AS (
-      SELECT ST_Project(ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography, $3, $4)::geometry AS geom
+      SELECT ST_Project(ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography, $3::double precision, $4::double precision)::geometry AS geom
     ),
     flight_vector AS (
       SELECT ST_MakeLine(ST_SetSRID(ST_MakePoint($1, $2), 4326), (SELECT geom FROM future_pos)) AS line_geom
     )
-    SELECT CASE WHEN COUNT(*) > 0 THEN false ELSE true END as is_safe
+    SELECT COUNT(*) > 0 AND BOOL_AND(COALESCE(wg.wind_mph <= $6 AND wg.precip <= $7 AND wg.visibility >= $8 AND (wg.gust_mph <= $10 OR (wg.gust_mph IS NULL AND $5 <> 'surface')),false)) AS is_safe
     FROM weather_grid wg
     CROSS JOIN flight_vector fv
     WHERE ST_DWithin(wg.geom::geography, fv.line_geom::geography, $9)
       AND wg.altitude_band = $5
       AND wg.fetched_at > NOW() - INTERVAL '${FLIGHT_CONFIG.WEATHER_DATA_STALE_MIN} minutes'
-      AND (
-        wg.wind_mph > $6
-        OR wg.precip > $7
-        OR wg.visibility < $8
-        -- FIX-GUST: NULL gust_mph (non-surface bands) never trips this —
-        -- absence of gust data isn't evidence of calm conditions.
-        OR (wg.gust_mph IS NOT NULL AND wg.gust_mph > $10)
-      );
+      AND wg.forecast_time = date_trunc('hour', NOW())
   `;
 
   const { rows } = await pool.query(sql, [
@@ -302,7 +296,7 @@ async function checkImmediateHorizon(
     thresholds.max_gust_mph,
   ]);
 
-  return rows[0]?.is_safe ?? true;
+  return rows[0]?.is_safe ?? false;
 }
 
 // ============================================================================
@@ -405,7 +399,7 @@ export async function checkDronePosition(
   ]);
 
   const insideSafe = safeAirspaceCheck.inside;
-  const overallSafe = insideSafe && !currentWeather.restricted && immediateHorizonSafe;
+  const overallSafe = insideSafe && currentWeather.restricted === false && immediateHorizonSafe;
 
   const restrictionState: RestrictionState = { windows: [], active: null };
 

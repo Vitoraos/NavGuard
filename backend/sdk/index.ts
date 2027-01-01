@@ -13,3 +13,5 @@ export function createSnapshot(input: unknown): Output {
 export function parseInput(text: string) {
   return build(parseFeed(text));
 }
+export {createEngine} from "../core/engine";
+export * from "../contracts/analysis";

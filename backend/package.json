@@ -9,7 +9,7 @@
     "dev": "ts-node src/index.ts",
     "sync:weather": "ts-node scripts/syncWeatherGrid.ts",
     "sync:tfrs": "ts-node scripts/syncTFRs.ts",
-    "test": "npm run build && npm run build:sdk && node --test airspace/test.cjs airspace/failures.test.cjs tests/contracts.test.cjs",
+    "test": "npm run build && npm run build:sdk && node --test airspace/test.cjs airspace/failures.test.cjs tests/*.test.cjs",
     "build:sdk": "tsc -p tsconfig.sdk.json && node scripts/packageSdk.cjs",
     "snapshot": "node dist/sdk/cli.js"
   },

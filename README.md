@@ -2,7 +2,7 @@
 
 Bring your own airspace and weather data. NavGuard validates one versioned input format and returns GeoJSON for applications and research tools.
 
-[Integration guide](backend/contracts/README.md) · [Airspace input](backend/examples/airspace.json) · [Weather input](backend/examples/weather.json) · [Optional adapters](backend/examples/adapters/)
+[Offline analysis engine](backend/core/engine/README.md) · [Integration guide](backend/contracts/README.md) · [Airspace input](backend/examples/airspace.json) · [Weather input](backend/examples/weather.json) · [Optional adapters](backend/examples/adapters/)
 
 ```sh
 cd backend

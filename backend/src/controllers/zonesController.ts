@@ -51,6 +51,7 @@ export async function zonesHandler(req: Request, res: Response) {
       });
     }
 
+    if(result.weather_gap) return res.status(503).json({error:"weather_data_unavailable"});
     const sessionId = uuidv4();
 
     await pool.query(
