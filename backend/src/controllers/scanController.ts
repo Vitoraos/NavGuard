@@ -53,13 +53,13 @@ async function checkContingencyPoint(
 }> {
   const [result, weatherTimeline] = await Promise.all([
     queryAirspace(point, point, CONTINGENCY_BUFFER_M, floor, ceil, flightStart, flightEnd, thresholds),
-    queryWeatherTimeline(point, point, flightStart, 5 * 60),
+    queryWeatherTimeline(point, point, flightStart, 5 * 60, ceil, thresholds),
   ]);
 
   return {
-    cleared:       result.path_connected && weatherTimeline.restricted_windows.length === 0,
+    cleared:       result.path_connected && weatherTimeline.path_weather_safe,
     restrictions:  result.restrictions,
-    weather_clear: weatherTimeline.restricted_windows.length === 0,
+    weather_clear: weatherTimeline.path_weather_safe,
     no_fly:        result.no_fly,
   };
 }
@@ -128,7 +128,7 @@ export async function scanHandler(req: Request, res: Response) {
 
     const [airspace, weatherTimeline, contingencyResult] = await Promise.all([
       queryAirspace(origin, destination, bufferMeters, floor, ceil, flightStart, flightEnd, weatherThresholds),
-      queryWeatherTimeline(origin, destination, flightStart, estimatedSeconds),
+      queryWeatherTimeline(origin, destination, flightStart, estimatedSeconds, ceil, weatherThresholds),
       contingency_landing
         ? checkContingencyPoint(contingency_landing, floor, ceil, flightStart, flightEnd, weatherThresholds)
         : Promise.resolve(null),
@@ -196,7 +196,7 @@ export async function scanHandler(req: Request, res: Response) {
       no_fly:               { regulatory: airspace.no_fly.regulatory, weather: airspace.no_fly.weather },
       restrictions:         airspace.restrictions,
       path_connected:       true,
-      has_weather_warning:  weatherTimeline.restricted_windows.length > 0,
+      has_weather_warning:  !weatherTimeline.path_weather_safe,
       restricted_windows:   weatherTimeline.restricted_windows,
       ...(includeTimeline && { timeline: weatherTimeline.timeline }),
       flight_window:        flightWindow,
@@ -221,7 +221,7 @@ export async function scanHandler(req: Request, res: Response) {
         safe_airspace:        airspace.safe_airspace,
         restrictions_hit:     airspace.restrictions.length,
         restriction_names:    airspace.restrictions.map((r: any) => r.properties?.name ?? null).filter(Boolean),
-        has_weather_warning:  weatherTimeline.restricted_windows.length > 0,
+        has_weather_warning:  !weatherTimeline.path_weather_safe,
         weather_windows_hit:  weatherTimeline.restricted_windows.length,
         data_gaps:            weatherTimeline.data_gaps,
         weather_stale:        weatherFreshness.stale,

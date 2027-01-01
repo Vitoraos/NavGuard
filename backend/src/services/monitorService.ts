@@ -215,6 +215,7 @@ async function runPoll(sessionId: string): Promise<void> {
     const prevViolated = new Set(prevRaw.map(Number));
     const newViolated  = new Set(result.violated_points.map(v => v.id));
 
+    if (result.weather_gap) for(const id of prevViolated) newViolated.add(id);
     const newViolations = result.violated_points.filter(v => !prevViolated.has(v.id));
     const recoveredIds  = [...prevViolated].filter(id => !newViolated.has(id));
 
@@ -241,6 +242,7 @@ async function runPoll(sessionId: string): Promise<void> {
       // would still produce zone_update events that look perfectly normal —
       // the client's router would keep rerouting confidently against data
       // that's no longer being kept current.
+      weather_gap:     result.weather_gap,
       nfz_stale:       result.nfz_stale,
       nfz_last_synced: result.nfz_last_synced,
     };

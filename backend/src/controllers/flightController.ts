@@ -29,13 +29,13 @@ async function checkContingencyPoint(
 
   const [result, weatherTimeline] = await Promise.all([
     queryAirspace(point, point, CONTINGENCY_BUFFER_M, floor, ceil, now, fiveMin, thresholds),
-    queryWeatherTimeline(point, point, now, 5 * 60),
+    queryWeatherTimeline(point, point, now, 5 * 60, ceil, thresholds),
   ]);
 
   return {
-    cleared:       result.path_connected && weatherTimeline.restricted_windows.length === 0,
+    cleared:       result.path_connected && weatherTimeline.path_weather_safe,
     restrictions:  result.restrictions,
-    weather_clear: weatherTimeline.restricted_windows.length === 0,
+    weather_clear: weatherTimeline.path_weather_safe,
     no_fly:        result.no_fly,
   };
 }

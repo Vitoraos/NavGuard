@@ -1,0 +1,12 @@
+{
+  "version": "analysis/v1",
+  "asOf": "2026-12-31T10:15:00Z",
+  "sources": ["demo.areas"],
+  "vertical": {"reference":"AGL","unit":"m"},
+  "track": [
+    {"lon":-1,"lat":0.5,"time":"2026-12-31T11:00:00Z","altitude":40},
+    {"lon":2,"lat":0.5,"time":"2026-12-31T11:01:00Z","altitude":40}
+  ],
+  "rules": [{"kind":"advisory","effect":"report"}],
+  "weather": null
+}
